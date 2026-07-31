@@ -1,0 +1,232 @@
+import { useEffect, useMemo, useState } from 'react';
+import { BannerAd } from './ads/BannerAd';
+import { AD_GROUP_ID } from './ads/config';
+import {
+  CheckIcon,
+  ClockIcon,
+  CoinIcon,
+  GiftIcon,
+  HeartIcon,
+  NoSmokeIcon,
+  PiggyIcon,
+  ResetIcon,
+  ShieldIcon,
+} from './components/icons';
+import {
+  DEFAULT_PACK_PRICE,
+  FUN_ITEMS,
+  HEALTH_MILESTONES,
+  cheerMessage,
+  computeStats,
+  funCount,
+  isMilestoneReached,
+  type QuitSettings,
+} from './core/quit';
+import { clearSettings, loadSettings, loadUrgeCount, saveSettings, saveUrgeCount } from './storage';
+
+const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
+
+function todayISO(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function Setup({ onStart }: { onStart: (s: QuitSettings) => void }) {
+  const [date, setDate] = useState(todayISO());
+  const [cigs, setCigs] = useState('10');
+  const [price, setPrice] = useState(String(DEFAULT_PACK_PRICE));
+
+  const startMs = useMemo(() => new Date(`${date}T00:00:00`).getTime(), [date]);
+  const cigsN = Number(cigs);
+  const priceN = Number(price);
+  const futureStart = Number.isFinite(startMs) && startMs > Date.now();
+  const valid =
+    Number.isFinite(startMs) && !futureStart && Number.isFinite(cigsN) && cigsN > 0 && Number.isFinite(priceN) && priceN > 0;
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <PiggyIcon className="accent" />
+        <h2>금연 저금통 시작하기</h2>
+      </div>
+      <p className="panel-desc">담배 대신 저금통에 쌓이는 돈과 회복되는 건강을 실시간으로 보여드려요.</p>
+      <label className="field">
+        <span className="field-label">금연 시작일</span>
+        <input className="field-input" type="date" max={todayISO()} value={date} onChange={(e) => setDate(e.target.value)} />
+      </label>
+      <label className="field">
+        <span className="field-label">하루 흡연량 (개비)</span>
+        <input
+          className="field-input"
+          inputMode="numeric"
+          value={cigs}
+          onChange={(e) => setCigs(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))}
+        />
+      </label>
+      <label className="field">
+        <span className="field-label">담배 한 갑 가격 (원)</span>
+        <input
+          className="field-input"
+          inputMode="numeric"
+          value={price}
+          onChange={(e) => setPrice(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+        />
+      </label>
+      {futureStart && <p className="field-error">시작일은 오늘 또는 과거 날짜여야 해요.</p>}
+      <button
+        className="primary-btn"
+        disabled={!valid}
+        onClick={() => onStart({ startMs, cigsPerDay: cigsN, packPrice: priceN })}
+      >
+        금연 시작
+      </button>
+    </section>
+  );
+}
+
+function Dashboard({ settings, onReset }: { settings: QuitSettings; onReset: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [urges, setUrges] = useState(() => loadUrgeCount());
+  const [cheer, setCheer] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const stats = computeStats(settings, now);
+
+  const holdUrge = () => {
+    const next = urges + 1;
+    setUrges(next);
+    saveUrgeCount(next);
+    setCheer(cheerMessage(next - 1));
+  };
+
+  return (
+    <>
+      <section className="hero">
+        <div className="hero-row">
+          <ClockIcon />
+          <span className="hero-label">금연 경과</span>
+        </div>
+        <p className="hero-big">
+          {stats.days}일 {stats.hours}시간 {stats.minutes}분
+        </p>
+        <div className="hero-stats">
+          <div className="hero-stat">
+            <CoinIcon />
+            <span className="hero-stat-label">아낀 돈</span>
+            <strong>{won(stats.moneySaved)}</strong>
+          </div>
+          <div className="hero-stat">
+            <NoSmokeIcon />
+            <span className="hero-stat-label">안 피운 담배</span>
+            <strong>{stats.cigsAvoided.toLocaleString('ko-KR')}개비</strong>
+          </div>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <ShieldIcon className="accent" />
+          <h2>흡연 충동이 올 때</h2>
+        </div>
+        <button className="primary-btn" onClick={holdUrge}>
+          한 대 참기
+        </button>
+        <p className="urge-count">
+          지금까지 <strong>{urges.toLocaleString('ko-KR')}번</strong> 참았어요
+        </p>
+        {cheer !== null && <p className="cheer">{cheer}</p>}
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <HeartIcon className="accent" />
+          <h2>건강 회복 타임라인</h2>
+        </div>
+        <ul className="timeline">
+          {HEALTH_MILESTONES.map((m) => {
+            const reached = isMilestoneReached(m, stats.elapsedMs);
+            return (
+              <li key={m.title} className={reached ? 'milestone done' : 'milestone'}>
+                <span className="milestone-mark">{reached ? <CheckIcon /> : <ClockIcon />}</span>
+                <div>
+                  <p className="milestone-title">
+                    {m.title}
+                    {reached && <em className="badge">달성</em>}
+                  </p>
+                  <p className="milestone-desc">{m.desc}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="source">건강 회복 단계 문구는 보건복지부 금연 안내 공개 자료를 참고했어요.</p>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <GiftIcon className="accent" />
+          <h2>아낀 돈으로 할 수 있는 것</h2>
+        </div>
+        <ul className="fun-list">
+          {FUN_ITEMS.map((item) => (
+            <li key={item.label} className="fun-item">
+              <span className="fun-label">{item.label}</span>
+              <span className="fun-count">
+                {funCount(stats.moneySaved, item).toLocaleString('ko-KR')}
+                {item.unit}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <button className="ghost-btn" onClick={onReset}>
+        <ResetIcon />
+        처음부터 다시 설정
+      </button>
+    </>
+  );
+}
+
+export function App() {
+  const [settings, setSettings] = useState<QuitSettings | null>(() => loadSettings());
+
+  return (
+    <div className="app">
+      <header>
+        <h1 className="hdr-title">금연 저금통</h1>
+        <p className="hdr-sub">피우지 않은 만큼 쌓이는 돈과 건강</p>
+      </header>
+
+      {settings === null ? (
+        <Setup
+          onStart={(s) => {
+            saveSettings(s);
+            saveUrgeCount(0);
+            setSettings(s);
+          }}
+        />
+      ) : (
+        <Dashboard
+          settings={settings}
+          onReset={() => {
+            clearSettings();
+            setSettings(null);
+          }}
+        />
+      )}
+
+      <BannerAd adGroupId={AD_GROUP_ID} />
+
+      <p className="disclaimer">
+        본 앱의 계산 결과와 건강 정보는 참고용이며 의학적 조언이 아닙니다. 금연 치료가 필요한 경우 의료 전문가 또는
+        보건소 금연클리닉과 상담하세요.
+      </p>
+    </div>
+  );
+}
