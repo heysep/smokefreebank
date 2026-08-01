@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BannerAd } from './ads/BannerAd';
 import { AD_GROUP_ID } from './ads/config';
+import { bumpInterstitial } from './ads/interstitial';
 import {
   CheckIcon,
   ClockIcon,
@@ -206,6 +207,7 @@ export function App() {
       {settings === null ? (
         <Setup
           onStart={(s) => {
+            bumpInterstitial(2);
             saveSettings(s);
             saveUrgeCount(0);
             setSettings(s);
