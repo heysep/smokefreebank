@@ -379,12 +379,13 @@ export function App() {
         />
       )}
 
-      <BannerAd adGroupId={AD_GROUP_ID} />
-
       <p className="disclaimer">
         본 앱의 계산 결과와 건강 정보는 참고용이며 의학적 조언이 아닙니다. 금연 치료가 필요한 경우
         의료 전문가 또는 보건소 금연클리닉과 상담하세요.
       </p>
+
+      {/* 배너는 sticky라 마지막에 와야 화면 하단에 붙는다 */}
+      <BannerAd adGroupId={AD_GROUP_ID} />
     </div>
   );
 }
