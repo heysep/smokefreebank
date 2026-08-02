@@ -13,6 +13,11 @@ import {
   elapsedSince,
   funCount,
   isMilestoneReached,
+  EMPTY_HISTORY,
+  formatRemain,
+  mergeHistory,
+  nextHealthMilestone,
+  projectedSaving,
 } from './quit';
 
 const NOW = 1_800_000_000_000;
@@ -118,5 +123,61 @@ describe('cheerMessage', () => {
     expect(cheerMessage(CHEER_MESSAGES.length)).toBe(CHEER_MESSAGES[0]);
     expect(cheerMessage(-3)).toBeTypeOf('string');
     expect(cheerMessage(NaN)).toBe(CHEER_MESSAGES[0]);
+  });
+});
+
+describe('nextHealthMilestone', () => {
+  it('아직 안 온 다음 단계와 남은 시간', () => {
+    const next = nextHealthMilestone(0);
+    expect(next?.milestone.atMs).toBe(20 * MINUTE_MS);
+    expect(next?.remainMs).toBe(20 * MINUTE_MS);
+  });
+
+  it('경계에서는 다음 단계로 넘어간다', () => {
+    expect(nextHealthMilestone(20 * MINUTE_MS)?.milestone.atMs).toBe(12 * HOUR_MS);
+  });
+
+  it('1년을 넘기면 null', () => {
+    expect(nextHealthMilestone(400 * DAY_MS)).toBeNull();
+  });
+});
+
+describe('formatRemain', () => {
+  it('큰 단위 2개까지만 표기', () => {
+    expect(formatRemain(3 * DAY_MS + 5 * HOUR_MS)).toBe('3일 5시간');
+    expect(formatRemain(2 * DAY_MS)).toBe('2일');
+    expect(formatRemain(HOUR_MS + 30 * MINUTE_MS)).toBe('1시간 30분');
+    expect(formatRemain(90_000)).toBe('1분');
+    expect(formatRemain(-5)).toBe('0분');
+  });
+});
+
+describe('projectedSaving', () => {
+  it('하루 20개비·4500원이면 30일에 갑값 30개', () => {
+    expect(projectedSaving(20, 4500, 30)).toBe(30 * 4500);
+  });
+
+  it('깨진 입력은 0', () => {
+    expect(projectedSaving(NaN, 4500, 30)).toBe(0);
+    expect(projectedSaving(10, -1, 30)).toBe(0);
+  });
+});
+
+describe('mergeHistory', () => {
+  it('재시작해도 최고 기록·누적 절약·참은 횟수가 누적된다', () => {
+    const settings = { startMs: NOW - 10 * DAY_MS, cigsPerDay: 20, packPrice: 4500 };
+    const run = computeStats(settings, NOW);
+    const merged = mergeHistory(EMPTY_HISTORY, run, 7);
+    expect(merged.bestDays).toBe(10);
+    expect(merged.savedBefore).toBe(run.moneySaved);
+    expect(merged.urgesBefore).toBe(7);
+    expect(merged.restarts).toBe(1);
+
+    // 더 짧은 두 번째 도전은 최고 기록을 깎지 않는다
+    const shortRun = computeStats({ ...settings, startMs: NOW - 2 * DAY_MS }, NOW);
+    const again = mergeHistory(merged, shortRun, 3);
+    expect(again.bestDays).toBe(10);
+    expect(again.urgesBefore).toBe(10);
+    expect(again.restarts).toBe(2);
   });
 });

@@ -97,6 +97,67 @@ export function isMilestoneReached(milestone: HealthMilestone, elapsedMs: number
   return elapsedMs >= milestone.atMs;
 }
 
+/** 아직 오지 않은 다음 건강 단계와 남은 시간. 전부 달성했으면 null. */
+export function nextHealthMilestone(
+  elapsedMs: number
+): { milestone: HealthMilestone; remainMs: number } | null {
+  for (const m of HEALTH_MILESTONES) {
+    if (elapsedMs < m.atMs) return { milestone: m, remainMs: m.atMs - elapsedMs };
+  }
+  return null;
+}
+
+/** 남은 시간을 사람이 읽는 한국어로 (일/시간/분 중 큰 단위 2개까지) */
+export function formatRemain(remainMs: number): string {
+  const ms = Math.max(0, remainMs);
+  const days = Math.floor(ms / DAY_MS);
+  const hours = Math.floor((ms % DAY_MS) / HOUR_MS);
+  const minutes = Math.floor((ms % HOUR_MS) / MINUTE_MS);
+  if (days > 0) return hours > 0 ? `${days}일 ${hours}시간` : `${days}일`;
+  if (hours > 0) return minutes > 0 ? `${hours}시간 ${minutes}분` : `${hours}시간`;
+  return `${minutes}분`;
+}
+
+/** 지금 설정으로 n일을 채웠을 때 아낄 금액(원, 내림) — 시작 전 미리보기용 */
+export function projectedSaving(cigsPerDay: number, packPrice: number, days: number): number {
+  const c = clampNonNegative(cigsPerDay);
+  const p = clampNonNegative(packPrice);
+  const d = clampNonNegative(days);
+  return Math.floor((c * d * p) / CIGS_PER_PACK);
+}
+
+/**
+ * 이전 도전 누적 기록. 재시작해도 지워지지 않는다.
+ * 금연은 재발이 기본값에 가깝다. 다시 시작할 때 모든 숫자가 0이 되면 그대로 앱을 떠난다.
+ */
+export interface QuitHistory {
+  /** 역대 최장 금연 일수 */
+  bestDays: number;
+  /** 이전 도전들에서 아낀 돈 합계(원) */
+  savedBefore: number;
+  /** 이전 도전들에서 참은 횟수 합계 */
+  urgesBefore: number;
+  /** 다시 시작한 횟수 */
+  restarts: number;
+}
+
+export const EMPTY_HISTORY: QuitHistory = {
+  bestDays: 0,
+  savedBefore: 0,
+  urgesBefore: 0,
+  restarts: 0,
+};
+
+/** 진행 중인 도전을 히스토리에 합산 — 다시 시작할 때 호출 */
+export function mergeHistory(history: QuitHistory, run: QuitStats, urges: number): QuitHistory {
+  return {
+    bestDays: Math.max(history.bestDays, run.days),
+    savedBefore: history.savedBefore + Math.max(0, run.moneySaved),
+    urgesBefore: history.urgesBefore + Math.max(0, Math.floor(urges)),
+    restarts: history.restarts + 1,
+  };
+}
+
 /** 아낀 돈 재미 환산 항목 (이모지 금지 — 텍스트 라벨만) */
 export interface FunItem {
   label: string;

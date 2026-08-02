@@ -107,3 +107,13 @@ export function ResetIcon(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+/** 달력(금연 달력) */
+export function CalendarIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base(props)}>
+      <rect x="4" y="5" width="16" height="16" rx="2" />
+      <path d="M4 10h16M8 3v4m8-4v4" />
+    </svg>
+  );
+}

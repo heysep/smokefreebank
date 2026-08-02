@@ -3,6 +3,7 @@ import { BannerAd } from './ads/BannerAd';
 import { AD_GROUP_ID } from './ads/config';
 import { bumpInterstitial } from './ads/interstitial';
 import {
+  CalendarIcon,
   CheckIcon,
   ClockIcon,
   CoinIcon,
@@ -14,18 +15,37 @@ import {
   ShieldIcon,
 } from './components/icons';
 import {
+  DAY_MS,
   DEFAULT_PACK_PRICE,
   FUN_ITEMS,
   HEALTH_MILESTONES,
   cheerMessage,
   computeStats,
+  formatRemain,
   funCount,
   isMilestoneReached,
+  mergeHistory,
+  nextHealthMilestone,
+  projectedSaving,
+  type QuitHistory,
   type QuitSettings,
 } from './core/quit';
-import { clearSettings, loadSettings, loadUrgeCount, saveSettings, saveUrgeCount } from './storage';
+import {
+  clearSettings,
+  loadHistory,
+  loadSettings,
+  loadUrgeCount,
+  saveHistory,
+  saveSettings,
+  saveUrgeCount,
+} from './storage';
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
+
+/** 화면에 표시하는 최소 단위가 '분'이라 1초마다 다시 그릴 필요가 없다 */
+const TICK_MS = 20_000;
+/** 금연 달력에 보여줄 주 수 */
+const HEATMAP_WEEKS = 5;
 
 function todayISO(): string {
   const d = new Date();
@@ -33,7 +53,7 @@ function todayISO(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-function Setup({ onStart }: { onStart: (s: QuitSettings) => void }) {
+function Setup({ history, onStart }: { history: QuitHistory; onStart: (s: QuitSettings) => void }) {
   const [date, setDate] = useState(todayISO());
   const [cigs, setCigs] = useState('10');
   const [price, setPrice] = useState(String(DEFAULT_PACK_PRICE));
@@ -43,18 +63,58 @@ function Setup({ onStart }: { onStart: (s: QuitSettings) => void }) {
   const priceN = Number(price);
   const futureStart = Number.isFinite(startMs) && startMs > Date.now();
   const valid =
-    Number.isFinite(startMs) && !futureStart && Number.isFinite(cigsN) && cigsN > 0 && Number.isFinite(priceN) && priceN > 0;
+    Number.isFinite(startMs) &&
+    !futureStart &&
+    Number.isFinite(cigsN) &&
+    cigsN > 0 &&
+    Number.isFinite(priceN) &&
+    priceN > 0;
+
+  // 입력을 바꾸는 즉시 결과가 보이도록 예상 절약액을 미리 계산해 둔다
+  const month = projectedSaving(cigsN, priceN, 30);
+  const year = projectedSaving(cigsN, priceN, 365);
+  const restarting = history.restarts > 0 || history.bestDays > 0;
 
   return (
     <section className="panel">
       <div className="panel-head">
         <PiggyIcon className="accent" />
-        <h2>금연 저금통 시작하기</h2>
+        <h2>{restarting ? '다시 시작하기' : '금연 저금통 시작하기'}</h2>
       </div>
-      <p className="panel-desc">담배 대신 저금통에 쌓이는 돈과 회복되는 건강을 실시간으로 보여드려요.</p>
+      <p className="panel-desc">
+        담배 대신 저금통에 쌓이는 돈과 회복되는 건강을 실시간으로 보여드려요.
+      </p>
+
+      {restarting && (
+        <div className="carry">
+          <p className="carry-title">지난 도전은 사라지지 않았어요</p>
+          <div className="carry-row">
+            <span>최고 기록</span>
+            <strong>{history.bestDays.toLocaleString('ko-KR')}일</strong>
+          </div>
+          <div className="carry-row">
+            <span>지금까지 아낀 돈</span>
+            <strong>{won(history.savedBefore)}</strong>
+          </div>
+          <p className="carry-note">다시 시작해도 최고 기록과 누적 금액은 그대로 이어집니다.</p>
+        </div>
+      )}
+
+      <div className="preview">
+        <span className="preview-label">이대로 금연하면</span>
+        <strong className="preview-big">한 달에 {won(month)}</strong>
+        <span className="preview-sub">1년이면 약 {won(year)}을 아껴요</span>
+      </div>
+
       <label className="field">
         <span className="field-label">금연 시작일</span>
-        <input className="field-input" type="date" max={todayISO()} value={date} onChange={(e) => setDate(e.target.value)} />
+        <input
+          className="field-input"
+          type="date"
+          max={todayISO()}
+          value={date}
+          onChange={(e) => setDate(e.target.value)}
+        />
       </label>
       <label className="field">
         <span className="field-label">하루 흡연량 (개비)</span>
@@ -80,29 +140,78 @@ function Setup({ onStart }: { onStart: (s: QuitSettings) => void }) {
         disabled={!valid}
         onClick={() => onStart({ startMs, cigsPerDay: cigsN, packPrice: priceN })}
       >
-        금연 시작
+        {restarting ? '다시 금연 시작' : '금연 시작'}
       </button>
     </section>
   );
 }
 
-function Dashboard({ settings, onReset }: { settings: QuitSettings; onReset: () => void }) {
+/** 금연 시작일부터 오늘까지를 채운 최근 5주 달력 */
+function QuitCalendar({ startMs, now }: { startMs: number; now: number }) {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const sunday = today.getTime() - today.getDay() * DAY_MS;
+  const first = sunday - (HEATMAP_WEEKS - 1) * 7 * DAY_MS;
+  const startDay = new Date(startMs);
+  startDay.setHours(0, 0, 0, 0);
+
+  const cells = Array.from({ length: HEATMAP_WEEKS * 7 }, (_, i) => {
+    const ms = first + i * DAY_MS;
+    const classes = ['q-cell'];
+    if (ms > today.getTime()) classes.push('future');
+    else if (ms >= startDay.getTime()) classes.push('on');
+    if (ms === today.getTime()) classes.push('today');
+    if (ms === startDay.getTime()) classes.push('start');
+    return { ms, cls: classes.join(' ') };
+  });
+
+  return (
+    <>
+      <div className="q-grid">
+        {cells.map((c) => (
+          <span key={c.ms} className={c.cls} />
+        ))}
+      </div>
+      <div className="q-legend">
+        <span>최근 5주</span>
+        <span>금연을 이어간 날</span>
+      </div>
+    </>
+  );
+}
+
+function Dashboard({
+  settings,
+  history,
+  onRestart,
+}: {
+  settings: QuitSettings;
+  history: QuitHistory;
+  onRestart: (urges: number) => void;
+}) {
   const [now, setNow] = useState(() => Date.now());
   const [urges, setUrges] = useState(() => loadUrgeCount());
   const [cheer, setCheer] = useState<string | null>(null);
+  const [confirmRestart, setConfirmRestart] = useState(false);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(t);
   }, []);
 
   const stats = computeStats(settings, now);
+  const upcoming = nextHealthMilestone(stats.elapsedMs);
+  const best = Math.max(history.bestDays, stats.days);
+  const totalSaved = history.savedBefore + stats.moneySaved;
+  const totalUrges = history.urgesBefore + urges;
 
   const holdUrge = () => {
     const next = urges + 1;
     setUrges(next);
     saveUrgeCount(next);
     setCheer(cheerMessage(next - 1));
+    // 사용자의 능동 액션 5회째에 전면광고 1회 — 결과 화면을 가리지 않는 지점
+    bumpInterstitial(5);
   };
 
   return (
@@ -127,6 +236,34 @@ function Dashboard({ settings, onReset }: { settings: QuitSettings; onReset: () 
             <strong>{stats.cigsAvoided.toLocaleString('ko-KR')}개비</strong>
           </div>
         </div>
+        {upcoming !== null && (
+          <p className="hero-next">
+            다음 단계 &lsquo;{upcoming.milestone.title}&rsquo;까지 {formatRemain(upcoming.remainMs)}
+          </p>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <CalendarIcon className="accent" />
+          <h2>금연 달력</h2>
+        </div>
+        <QuitCalendar startMs={settings.startMs} now={now} />
+        <div className="record-row">
+          <div className="record-box">
+            <span className="record-k">최고 기록</span>
+            <strong className="record-v">{best.toLocaleString('ko-KR')}일</strong>
+          </div>
+          <div className="record-box">
+            <span className="record-k">누적 절약</span>
+            <strong className="record-v">{won(totalSaved)}</strong>
+          </div>
+        </div>
+        {history.restarts > 0 && (
+          <p className="source">
+            다시 시작한 횟수 {history.restarts}번 · 이전 도전 기록까지 합산한 숫자예요.
+          </p>
+        )}
       </section>
 
       <section className="panel">
@@ -138,7 +275,7 @@ function Dashboard({ settings, onReset }: { settings: QuitSettings; onReset: () 
           한 대 참기
         </button>
         <p className="urge-count">
-          지금까지 <strong>{urges.toLocaleString('ko-KR')}번</strong> 참았어요
+          지금까지 <strong>{totalUrges.toLocaleString('ko-KR')}번</strong> 참았어요
         </p>
         {cheer !== null && <p className="cheer">{cheer}</p>}
       </section>
@@ -186,16 +323,30 @@ function Dashboard({ settings, onReset }: { settings: QuitSettings; onReset: () 
         </ul>
       </section>
 
-      <button className="ghost-btn" onClick={onReset}>
+      <button
+        className="ghost-btn"
+        onClick={() => {
+          if (!confirmRestart) {
+            setConfirmRestart(true);
+            return;
+          }
+          onRestart(urges);
+        }}
+      >
         <ResetIcon />
-        처음부터 다시 설정
+        {confirmRestart ? '한 번 더 누르면 새 도전을 시작해요' : '다시 시작하기'}
       </button>
+      <p className="restart-note">
+        다시 시작해도 최고 기록 {best.toLocaleString('ko-KR')}일과 누적 {won(totalSaved)}은 그대로
+        남아요.
+      </p>
     </>
   );
 }
 
 export function App() {
   const [settings, setSettings] = useState<QuitSettings | null>(() => loadSettings());
+  const [history, setHistory] = useState<QuitHistory>(() => loadHistory());
 
   return (
     <div className="app">
@@ -206,8 +357,8 @@ export function App() {
 
       {settings === null ? (
         <Setup
+          history={history}
           onStart={(s) => {
-            bumpInterstitial(2);
             saveSettings(s);
             saveUrgeCount(0);
             setSettings(s);
@@ -216,7 +367,12 @@ export function App() {
       ) : (
         <Dashboard
           settings={settings}
-          onReset={() => {
+          history={history}
+          onRestart={(urges) => {
+            // 진행 중이던 기록을 누적으로 넘긴 뒤에 새 도전을 연다
+            const merged = mergeHistory(history, computeStats(settings, Date.now()), urges);
+            saveHistory(merged);
+            setHistory(merged);
             clearSettings();
             setSettings(null);
           }}
@@ -226,8 +382,8 @@ export function App() {
       <BannerAd adGroupId={AD_GROUP_ID} />
 
       <p className="disclaimer">
-        본 앱의 계산 결과와 건강 정보는 참고용이며 의학적 조언이 아닙니다. 금연 치료가 필요한 경우 의료 전문가 또는
-        보건소 금연클리닉과 상담하세요.
+        본 앱의 계산 결과와 건강 정보는 참고용이며 의학적 조언이 아닙니다. 금연 치료가 필요한 경우
+        의료 전문가 또는 보건소 금연클리닉과 상담하세요.
       </p>
     </div>
   );
