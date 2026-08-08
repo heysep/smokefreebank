@@ -4,3 +4,4 @@ dist
 *.ait
 .env
 .env.local
+.granite/

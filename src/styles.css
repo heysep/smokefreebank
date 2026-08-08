@@ -171,3 +171,11 @@ svg { flex-shrink: 0; }
 .ad-banner-label { font-size: 11px; color: #9aab9f; }
 
 .disclaimer { font-size: 12px; color: #93a598; line-height: 1.6; margin-bottom: 40px; }
+
+/* ---------- 리워드 보너스 ---------- */
+.bonus-cta {
+  min-height: 48px; border-radius: 14px; width: 100%;
+  border: 1.5px dashed var(--green); color: var(--green-deep);
+  background: transparent; font-size: 14px; font-weight: 700;
+}
+.bonus-cta:disabled { opacity: 0.5; }

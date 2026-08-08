@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BannerAd } from './ads/BannerAd';
+import { RelatedApps } from './components/RelatedApps';
+import { APP_NAME } from './config';
 import { AD_GROUP_ID } from './ads/config';
 import { bumpInterstitial } from './ads/interstitial';
+import { canShowRewarded, showRewarded } from './ads/rewarded';
 import {
   CalendarIcon,
   CheckIcon,
@@ -79,7 +82,7 @@ function Setup({ history, onStart }: { history: QuitHistory; onStart: (s: QuitSe
     <section className="panel">
       <div className="panel-head">
         <PiggyIcon className="accent" />
-        <h2>{restarting ? '다시 시작하기' : '금연 저금통 시작하기'}</h2>
+        <h2>{restarting ? '다시 시작하기' : '금연 기록 시작하기'}</h2>
       </div>
       <p className="panel-desc">
         담배 대신 저금통에 쌓이는 돈과 회복되는 건강을 실시간으로 보여드려요.
@@ -344,6 +347,93 @@ function Dashboard({
   );
 }
 
+/** 보너스 타임라인에 쓸 구간(일). 금액·시간만 다룬다(건강 문구 없음). */
+const SAVING_STEPS: readonly number[] = [30, 100, 180, 365, 1095];
+
+function stepLabel(days: number): string {
+  if (days === 30) return '30일째';
+  if (days === 100) return '100일째';
+  if (days === 180) return '6개월째';
+  if (days === 365) return '1년째';
+  return '3년째';
+}
+
+/** 보너스 — 앞으로의 절약액 예상표. 위 화면은 광고 없이 그대로 쓸 수 있다. */
+function BonusSaving({ settings, history }: { settings: QuitSettings; history: QuitHistory }) {
+  const [bonus, setBonus] = useState(false);
+  const [bonusLoading, setBonusLoading] = useState(false);
+  const unlockBonus = () => {
+    if (bonus || bonusLoading) return;
+    setBonusLoading(true);
+    showRewarded({ onReward: () => setBonus(true), onClose: () => setBonusLoading(false) });
+  };
+
+  const now = Date.now();
+  const stats = computeStats(settings, now);
+  const rows = SAVING_STEPS.map((d) => {
+    const atMs = settings.startMs + d * DAY_MS;
+    return {
+      days: d,
+      reached: stats.elapsedMs >= d * DAY_MS,
+      date: new Date(atMs).toLocaleDateString('ko-KR'),
+      remainMs: atMs - now,
+      money: projectedSaving(settings.cigsPerDay, settings.packPrice, d),
+      cigs: Math.floor(settings.cigsPerDay * d),
+    };
+  });
+
+  return (
+    <>
+      {canShowRewarded() && !bonus && (
+        <button className="bonus-cta" onClick={unlockBonus} disabled={bonusLoading}>
+          {bonusLoading ? '광고 확인 중' : '광고 보고 앞으로 얼마나 모이는지 보기'}
+        </button>
+      )}
+      {bonus && (
+        <section className="panel">
+          <div className="panel-head">
+            <PiggyIcon className="accent" />
+            <h2>저금통 예상 적립표</h2>
+          </div>
+          <ul className="timeline">
+            {rows.map((r) => (
+              <li key={r.days} className={r.reached ? 'milestone done' : 'milestone'}>
+                <span className="milestone-mark">{r.reached ? <CheckIcon /> : <ClockIcon />}</span>
+                <div>
+                  <p className="milestone-title">
+                    {stepLabel(r.days)} · {won(r.money)}
+                    {r.reached && <em className="badge">달성</em>}
+                  </p>
+                  <p className="milestone-desc">
+                    {r.date} · 안 피운 담배 {r.cigs.toLocaleString('ko-KR')}개비
+                    {!r.reached && ` · ${formatRemain(r.remainMs)} 남음`}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="record-row">
+            <div className="record-box">
+              <span className="record-k">지금까지 누적</span>
+              <strong className="record-v">{won(history.savedBefore + stats.moneySaved)}</strong>
+            </div>
+            <div className="record-box">
+              <span className="record-k">3년이면</span>
+              <strong className="record-v">
+                {won(projectedSaving(settings.cigsPerDay, settings.packPrice, 1095))}
+              </strong>
+            </div>
+          </div>
+          <p className="source">
+            지금 설정한 하루 {settings.cigsPerDay}개비 · 한 갑 {won(settings.packPrice)} 기준으로
+            계산한 금액이에요.
+          </p>
+        </section>
+      )}
+    </>
+  );
+}
+
 export function App() {
   const [settings, setSettings] = useState<QuitSettings | null>(() => loadSettings());
   const [history, setHistory] = useState<QuitHistory>(() => loadHistory());
@@ -351,7 +441,7 @@ export function App() {
   return (
     <div className="app">
       <header>
-        <h1 className="hdr-title">금연 저금통</h1>
+        <h1 className="hdr-title">금연 기록</h1>
         <p className="hdr-sub">피우지 않은 만큼 쌓이는 돈과 건강</p>
       </header>
 
@@ -383,6 +473,10 @@ export function App() {
         본 앱의 계산 결과와 건강 정보는 참고용이며 의학적 조언이 아닙니다. 금연 치료가 필요한 경우
         의료 전문가 또는 보건소 금연클리닉과 상담하세요.
       </p>
+
+      {settings !== null && <BonusSaving settings={settings} history={history} />}
+
+      <RelatedApps apps={['mujichul', 'jeokgeummate']} currentAppName={APP_NAME} />
 
       {/* 배너는 sticky라 마지막에 와야 화면 하단에 붙는다 */}
       <BannerAd adGroupId={AD_GROUP_ID} />

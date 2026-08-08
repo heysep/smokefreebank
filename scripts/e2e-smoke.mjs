@@ -40,7 +40,7 @@ try {
   });
   await page.reload({ waitUntil: 'networkidle0' });
   const text = () => page.evaluate(() => document.body.innerText);
-  ok((await text()).includes('금연 저금통'), '홈 타이틀');
+  ok((await text()).includes('금연 기록'), '홈 타이틀');
   ok((await text()).includes('금연 시작'), '손상 localStorage → 설정 화면 복구');
 
   // 설정: 어제 시작, 하루 20개비, 4,500원 → 최소 1일 경과, 4,500원 이상 저금
